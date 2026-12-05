@@ -1,0 +1,41 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: crm-llm
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: crm-llm}
+  template:
+    metadata:
+      labels: {app: crm-llm}
+    spec:
+      containers:
+        - name: vllm
+          image: vllm/vllm-openai:latest
+          args:
+            - --model=/models/crm-qwen2.5-7b-merged
+            - --served-model-name=crm-qwen2.5-7b-lora
+            - --enable-auto-tool-choice
+            - --tool-call-parser=hermes
+            - --enable-prefix-caching
+            - --max-num-seqs=64
+          ports: [{containerPort: 8000}]
+          resources:
+            limits: {nvidia.com/gpu: 1}
+          readinessProbe:
+            httpGet: {path: /health, port: 8000}
+            initialDelaySeconds: 60
+          volumeMounts:
+            - {name: models, mountPath: /models}
+      volumes:
+        - name: models
+          persistentVolumeClaim: {claimName: crm-models}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: crm-llm
+spec:
+  selector: {app: crm-llm}
+  ports: [{port: 8000, targetPort: 8000}]
