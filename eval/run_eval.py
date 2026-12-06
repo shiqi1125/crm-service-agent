@@ -7,6 +7,7 @@ called. Results are written as JSONL so runs can be diffed later.
 """
 import argparse
 import json
+import os
 import statistics
 import time
 import uuid
@@ -30,6 +31,10 @@ def load_tasks(path: Path, only: set[str] | None) -> list[dict]:
     return [t for t in tasks if not only or t["id"] in only]
 
 
+def normalize(text: str) -> str:
+    return " ".join("".join(c.lower() if c.isalnum() else " " for c in str(text)).split())
+
+
 def rows_match(expected: dict, actual_rows: list[dict]) -> bool:
     return any(all(row.get(k) == v for k, v in expected.items()) for row in actual_rows)
 
@@ -44,9 +49,12 @@ def grade(task: dict, transcript: list, called: list[str]) -> dict:
     ]
     forbidden = [c for c in called if c in task.get("must_not_call", [])]
     answer_ok = True
+    text = " ".join(m.content for m in transcript if isinstance(m, AIMessage) and m.content)
     if task.get("expected_answer_contains"):
-        text = " ".join(m.content for m in transcript if isinstance(m, AIMessage)).lower()
-        answer_ok = all(s.lower() in text for s in task["expected_answer_contains"])
+        answer_ok = all(s.lower() in text.lower() for s in task["expected_answer_contains"])
+    if task.get("expected_answer"):
+        # CRMArena-style tasks are graded on the answer itself, after normalization.
+        answer_ok = answer_ok and normalize(task["expected_answer"]) in normalize(text)
     return {"passed": not missing and not forbidden and answer_ok,
             "missing": missing, "forbidden_calls": forbidden, "answer_ok": answer_ok}
 
@@ -81,8 +89,12 @@ def main() -> None:
     p.add_argument("--max-turns", type=int, default=12)
     p.add_argument("--only", nargs="*")
     p.add_argument("--out", type=Path, default=Path("runs") / f"eval_{int(time.time())}.jsonl")
+    p.add_argument("--schema-variant", choices=["original", "rewritten"],
+                   help="tool descriptions to use (overrides TOOL_SCHEMA_VARIANT)")
     args = p.parse_args()
 
+    if args.schema_variant:
+        os.environ["TOOL_SCHEMA_VARIANT"] = args.schema_variant
     tracing.init("crm-agent-eval")
     tools = MCPTools()
     graph = build_graph(tools)

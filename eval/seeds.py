@@ -1,3 +1,6 @@
+import json
+from pathlib import Path
+
 from mcp_server import db
 
 TABLES = [
@@ -38,8 +41,16 @@ SEEDS = {
 }
 
 
+def load_seed(seed_name: str) -> dict:
+    """A built-in seed by name, or a JSON seed file written by an adapter ("file:<path>")."""
+    if seed_name.startswith("file:"):
+        data = json.loads(Path(seed_name[5:]).read_text())
+        return {k: [tuple(r) for r in rows] for k, rows in data.items()}
+    return SEEDS[seed_name]
+
+
 def reset(seed_name: str) -> None:
-    seed = SEEDS[seed_name]
+    seed = load_seed(seed_name)
     with db.tx() as conn:
         conn.execute("TRUNCATE " + ", ".join(TABLES) + " RESTART IDENTITY CASCADE")
         for c in seed["customers"]:
@@ -55,7 +66,7 @@ def reset(seed_name: str) -> None:
             conn.execute(
                 "INSERT INTO order_items (order_id, sku, quantity, price_cents) VALUES (%s,%s,%s,%s)", it
             )
-        for kb in seed["kb_articles"]:
+        for kb in seed.get("kb_articles", []):
             conn.execute("INSERT INTO kb_articles (id, title, body, tags) VALUES (%s,%s,%s,%s)", kb)
-        for pol in seed["policies"]:
+        for pol in seed.get("policies", []):
             conn.execute("INSERT INTO policies (name, body) VALUES (%s,%s)", pol)
