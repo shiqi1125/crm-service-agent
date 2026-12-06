@@ -19,7 +19,7 @@ Rules:
 - Verify identity with verify_identity before any account lookup.
 - Use ids exactly as returned by tools.
 - Only call one write tool per turn.
-- If a tool returns an error, explain it to the customer instead of retrying blindly.
+- If a tool returns an error, read it carefully; never repeat the same failing call.
 Current plan:
 {plan}"""
 

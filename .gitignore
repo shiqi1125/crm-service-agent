@@ -6,3 +6,4 @@ runs/
 data/
 checkpoints/
 .pytest_cache/
+*.egg-info/

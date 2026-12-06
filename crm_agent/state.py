@@ -28,3 +28,4 @@ class AgentState(TypedDict, total=False):
     user_confirmed: bool
     last_decision: PolicyDecision | None
     steps: int
+    reflections: int

@@ -5,12 +5,14 @@ their JSON schemas to the OpenAI tool format so the model can call them directly
 """
 import asyncio
 import json
+import os
 import shlex
 import threading
 
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+from . import tool_schemas
 from .config import settings
 
 READ_ONLY = {
@@ -40,7 +42,7 @@ class MCPTools:
         await self._session.__aenter__()
         await self._session.initialize()
         listed = await self._session.list_tools()
-        self._specs = [
+        specs = [
             {
                 "type": "function",
                 "function": {
@@ -51,11 +53,18 @@ class MCPTools:
             }
             for t in listed.tools
         ]
+        self._specs = tool_schemas.apply(specs, os.getenv("TOOL_SCHEMA_VARIANT", settings.tool_schema_variant))
 
     def specs(self, names: set[str] | None = None) -> list[dict]:
         if names is None:
             return self._specs
         return [s for s in self._specs if s["function"]["name"] in names]
+
+    def schema(self, name: str) -> dict:
+        for s in self._specs:
+            if s["function"]["name"] == name:
+                return s["function"].get("parameters", {})
+        return {}
 
     def call(self, name: str, args: dict) -> dict:
         result = self._run(self._session.call_tool(name, args))

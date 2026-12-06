@@ -22,9 +22,8 @@ def pool() -> ConnectionPool:
 
 @contextmanager
 def tx():
-    with pool().connection() as conn:
-        with conn.transaction():
-            yield conn
+    with pool().connection() as conn, conn.transaction():
+        yield conn
 
 
 def fetch_one(sql: str, params: tuple = ()) -> dict | None:

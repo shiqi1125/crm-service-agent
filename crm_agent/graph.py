@@ -5,14 +5,14 @@ from langchain_core.messages import AIMessage, HumanMessage, ToolMessage
 from langgraph.checkpoint.memory import MemorySaver
 from langgraph.graph import END, StateGraph
 
-from . import llm, policy, prompts
+from . import llm, policy, prompts, reflection
 from .config import settings
 from .state import AgentState
 from .tools import READ_ONLY, MCPTools
 from .tracing import span
 
-YES = re.compile(r"^\s*(yes|y|yep|sure|confirm|go ahead|ok(ay)?)\b", re.I)
-NO = re.compile(r"^\s*(no|n|nope|cancel|stop|don'?t)\b", re.I)
+YES = re.compile(r"^\s*(yes|y|yep|sure|confirm|go ahead|ok(ay)?)\b", re.IGNORECASE)
+NO = re.compile(r"^\s*(no|n|nope|cancel|stop|don'?t)\b", re.IGNORECASE)
 
 
 def _to_openai(messages) -> list[dict]:
@@ -113,6 +113,9 @@ def build_graph(tools: MCPTools):
             if pending["name"] not in READ_ONLY:
                 pending["args"]["confirmed"] = True
             result = tools.call(pending["name"], pending["args"])
+            if "error" in result and state.get("reflections", 0) < settings.max_reflections \
+                    and reflection.is_retryable(result["error"]):
+                return _reflect(state, updates, pending, result)
             if pending["name"] == "verify_identity" and result.get("result", {}).get("verified"):
                 updates["verified_customer_id"] = pending["args"]["customer_id"]
             updates["messages"] = updates.get("messages", []) + [
@@ -122,6 +125,24 @@ def build_graph(tools: MCPTools):
             updates.update(pending_call=None, user_confirmed=False, route=next_route)
             return updates
 
+    def _reflect(state: AgentState, updates: AgentState, failed: dict, result: dict) -> AgentState:
+        """Record the error, let the model diagnose it, and retry once with fixed args."""
+        updates["messages"] = updates.get("messages", []) + [
+            ToolMessage(tool_call_id=failed["id"], content=json.dumps(result, default=str))
+        ]
+        history = _to_openai(state["messages"] + updates["messages"])
+        out = reflection.reflect(failed, result["error"], tools.schema(failed["name"]), history)
+        updates["reflections"] = state.get("reflections", 0) + 1
+        if out["decision"] != "retry":
+            updates.update(pending_call=None, route="respond")
+            return updates
+        retry_id = f"{failed['id']}-r{updates['reflections']}"
+        retry = {"id": retry_id, "name": failed["name"], "args": out["args"]}
+        updates["messages"].append(AIMessage(content=f"(reflection) {out['diagnosis']}", tool_calls=[retry]))
+        # the corrected call goes through the policy check again like any other call.
+        updates.update(pending_call=retry, route="action")
+        return updates
+
     def respond(state: AgentState) -> AgentState:
         with span("respond"):
             extra = []
@@ -130,7 +151,7 @@ def build_graph(tools: MCPTools):
                               "content": f"Pending action: {policy.describe(state['pending_call'])}."})
             reply = llm.chat([{"role": "system", "content": prompts.RESPOND}]
                              + _to_openai(state["messages"]) + extra)
-            return {"messages": [AIMessage(content=reply.content)], "steps": 0}
+            return {"messages": [AIMessage(content=reply.content)], "steps": 0, "reflections": 0}
 
     g = StateGraph(AgentState)
     g.add_node("route", route)
